@@ -1,0 +1,34 @@
+# /etc/default/minirj
+# MiniRJ Service Configuration
+
+# Network interface for 802.1X authentication (Required)
+MINIRJ_INTERFACE=eth0
+
+# ==============================================================================
+# Mode 1: NetworkManager (Recommended for modern Linux Server / Desktop)
+# Use a dedicated DHCP-only profile. Keep this file root:root 0600.
+# ==============================================================================
+MINIRJ_DHCP_MODE=nm
+MINIRJ_DHCP_TARGET=campus-wan
+MINIRJ_USERNAME=your_username
+MINIRJ_PASSWORD=your_password
+MINIRJ_SERVICE_HEX=d0a3cde2
+
+# ==============================================================================
+# Mode 2: Standalone / Direct configuration (For minimal / non-NM servers)
+# Comment out both Mode 1 settings before enabling Mode 2 or Mode 3.
+# ==============================================================================
+# MINIRJ_DHCP_MODE=none
+
+# ==============================================================================
+# Mode 3: Built-in public DHCPv4 (keep the credentials above)
+# Leave MINIRJ_DHCP_TARGET unset on Linux, and enable the capability drop-in
+# described in the systemd README.
+# ==============================================================================
+# MINIRJ_DHCP_MODE=public
+# MINIRJ_L3_INTERFACE=eth0.100
+
+# MINIRJ_VLAN=-1
+# MINIRJ_HEALTH_CHECK=1
+# MINIRJ_HEALTH_HOST=223.5.5.5
+# MINIRJ_HEALTH_PORT=80

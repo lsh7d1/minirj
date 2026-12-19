@@ -1,79 +1,157 @@
 # MiniRJ
 
-Linux 上的锐捷 802.1X/EAP-MD5 客户端，以单个 systemd service 维持认证会话。
+原生 C99 实现的超轻量级锐捷 802.1X/EAP 校园网认证客户端。
 
-## 工作方式
+专为边缘节点（OpenWrt/ImmortalWrt 路由器、树莓派等嵌入式设备）及现代 Linux 服务器打造。零 Python 运行时依赖、零重型三方库依赖，单二进制可执行文件体积仅约 **70KB**。
 
-- `minirj.service` 以专用用户 `minirj` 运行 `/opt/minirj/minirj.pyz`。
-- 认证分两阶段：
-  1. Ruijie Start → EAP-Identity → EAP-MD5 → EAP-Success。第一阶段成功后激活专用
-     NetworkManager profile，由 NM internal DHCP 获取地址。
-  2. IP 与网关就绪后重新发起认证，成功后进入 ONLINE。
-- ONLINE 后每 30 秒用 Python 标准库绑定认证接口和源 IPv4，执行一次 HTTPS HEAD；
-  失败即退出，systemd 30 秒后重启。
-- `deploy.sh` 用标准库 `zipapp` 把源码和资产打包为单个 `minirj.pyz`，安装到 `/opt/minirj`。
+---
 
-## 依赖
+## 特性
 
-- Linux、Bash >=4、root/sudo、coreutils、iproute2、util-linux（`flock`）。
-- Python >=3.10。
-- systemd >=247。
-- NetworkManager，使用 internal DHCP。
-- polkit（运行用户激活 NM profile）。
-- 一块专用认证网卡。
+- **零动态堆内存分配 (Zero-Malloc)**：内核算法与状态机全程基于静态内存与调用栈，无内存碎片隐患，适合低内存 MCU/路由器长效常驻。
+- **内核级 BPF 数据包过滤 (`SO_ATTACH_FILTER`)**：内置微型 BPF 过滤程序，在 Linux 内核层直接拦截非 802.1X 流量（丢弃 ARP、普通 IPv4/IPv6 等），杜绝路由器千兆转发下对用户态 CPU 的无谓唤醒。
+- **硬件 VLAN 卸载恢复 (`PACKET_AUXDATA`)**：自动适配现代网卡及驱动的硬件 VLAN Offload，自动还原内核剥离的 802.1Q 标签。
+- **零轮询网络感知 (`NETLINK_ROUTE`)**：通过内核 Netlink 异步监听地址与默认路由变动，无需高频 `ioctl` 轮询，毫秒级响应 IP 获取并自动流转至第二阶段绑定认证。
+- **跨平台与多环境兼容**：
+  - **OpenWrt / ImmortalWrt**：通过 `/etc/config/network` 的 `proto 'minirj'` 集成到 netifd；支持内网 DHCP `ubus` 联动及公网租约配置。
+  - **现代 Linux (Ubuntu / Debian / Arch / RHEL)**：支持结合 NetworkManager (`--dhcp-mode nm`)，也可使用内置公网 DHCPv4 (`--dhcp-mode public`)；原生支持 `sd_notify` 协议（`READY=1` 与 `WATCHDOG=1` 喂狗，无需 `libsystemd` 链接依赖）。
+  - **自定义环境 / 极简嵌入式**：支持通过脚本回调触发 DHCP (`--dhcp-mode script`) 或纯静态 IP。
+- **轻量级探活**：内置非阻塞 TCP SYN 连接探活，剥离重型 TLS/OpenSSL 依赖，同时支持自定义外部探活命令。
 
-部署期使用 root；运行时仅需 `CAP_NET_RAW`。
+---
 
-## 部署
+## 目录结构
 
-```bash
-sudo bash ./deploy.sh install --interface enp1s0
+```text
+.
+├── core/                      # 纯 C99 核心引擎 (零 Malloc、零 OS 依赖、802.1X FSM、锐捷 V3 算法)
+│   ├── include/minirj/        # 核心公共头文件 (types.h, crypto.h, protocol.h, state_machine.h)
+│   ├── src/                   # 密码学算法与状态机实现
+│   └── tests/                 # 核心单元测试套件
+├── shell/                     # 统一 Linux 原生外壳 (单线程 poll 循环、BPF、Netlink、探活)
+│   ├── include/               # 外壳头文件
+│   ├── src/                   # AF_PACKET、Netlink、DHCP 分发、systemd 监控
+│   └── tests/                 # 隔离 veth 链路下的内核 BPF 行为测试与 Mock Server
+├── deploy/                    # 部署与系统配置集成
+│   ├── openwrt/               # OpenWrt package Makefile 与 netifd 协议脚本
+│   ├── systemd/               # systemd unit 与配置文件示例
+│   └── docker/                # 100% 断网隔离的 Docker 自动化全栈验证套件
+└── Makefile                   # 统一顶级工程构建入口
 ```
 
-安装流程：
+---
 
-1. 检查系统依赖。
-2. 停止旧服务，创建系统用户 `minirj`，构建并安装 `minirj.pyz`。
-3. 安装 unit 与 polkit 规则。
-4. 创建专用 NM profile（`autoconnect=no`、`ipv4.method=auto`、
-   `connection.permissions=user:minirj`），保存 UUID。
-5. 交互输入账号密码，保存到 `/etc/minirj/`。
-6. 启动并等待双阶段认证、DHCP、绑定 HTTPS 检查就绪，观察 70 秒。
-7. 通过后启用开机自启。
+## 编译与测试
 
-参数：
+### 依赖
+- 支持 C99 的 C 编译器（`gcc` 或 `clang`）
+- 标准 POSIX / Linux 环境（`make`）
 
-| 参数 | 用途 |
-| --- | --- |
-| `--probe-url https://example.com/` | HTTPS HEAD 探测地址 |
-| `--no-enable` | 不启用开机自启 |
-| `--dns, --external-dns "IPv4,IPv4"` | 1–3 个外部 DNS，追加至 DHCP DNS |
-| `--dns-replace` | 仅使用指定 DNS |
-| `--dns-auto` | 恢复 DHCP DNS |
+### 构建
+```bash
+# 编译核心静态库与外壳二进制 (产出 shell/minirj)
+make
+```
 
-配置：`/etc/minirj/service.conf`（接口、NM UUID、探测 URL）。
-凭据：`/etc/minirj/username`、`/etc/minirj/password`，由 `LoadCredential` 读取。
+### 运行测试
+```bash
+# 运行本地核心单元测试与基于 veth 隔离的 BPF 过滤测试
+make test
 
-## 维护
+# 运行代码规范与静态分析检查 (clang-tidy)
+make lint
 
-| 操作 | 命令 |
-| --- | --- |
-| 状态 | `sudo bash ./deploy.sh status` |
-| 日志 | `sudo bash ./deploy.sh logs` |
-| 启动并观察 70 秒 | `sudo bash ./deploy.sh start` |
-| 重启并观察 | `sudo bash ./deploy.sh restart` |
-| 停止 | `sudo bash ./deploy.sh stop` |
-| 启用自启 | `sudo bash ./deploy.sh enable` |
-| 取消自启 | `sudo bash ./deploy.sh disable` |
-| 修改凭据 | `sudo bash ./deploy.sh credentials` |
-| 修改探测地址 | `sudo bash ./deploy.sh configure --probe-url https://example.com/` |
-| 更换网卡 | `sudo bash ./deploy.sh configure --interface enp2s0` |
-| 设置 DNS | `sudo bash ./deploy.sh configure --dns "119.29.29.29,223.6.6.6"` |
-| 恢复 DHCP DNS | `sudo bash ./deploy.sh configure --dns-auto` |
-| 已安装包自检 | `bash ./deploy.sh test` |
-| 升级 | `sudo bash ./deploy.sh upgrade` |
+# 运行 100% 断网隔离的 Docker 全栈端到端测试 (需要 docker)
+make test-docker
+```
 
-CLI：`/usr/bin/python3 /opt/minirj/minirj.pyz --help`；模块入口 `python -m minirj.main`。
+---
 
-健康检查与 DNS：[HEALTH_AND_DNS](docs/HEALTH_AND_DNS.md)。
-发布与交付：[RELEASING](docs/RELEASING.md)。
+## 快速上手与 CLI 参数
+
+```text
+Usage: minirj [options]
+
+Options:
+  -i, --interface <ifname>     认证网卡接口名 (或环境变量 MINIRJ_INTERFACE)
+  --l3-interface <ifname>      IPv4/DHCP 设备名 (MINIRJ_L3_INTERFACE，默认同认证网卡)
+  -u, --username <user>        账号 (GB18030/ASCII，或环境变量 MINIRJ_USERNAME)
+  -p, --password <pass>        密码 (GB18030/ASCII，或环境变量 MINIRJ_PASSWORD)
+  --service-name <name>        服务套餐名 (ASCII/GB18030，如 "校外")
+  --service-hex <hex>          十六进制编码的服务套餐名 (GB18030)
+  --vlan <id>                  VLAN ID (0-4095，默认 -1 不打标)
+  --dhcp-mode <mode>           DHCP 模式: nm | ubus | script | public | none (默认: none)
+  --dhcp-target <target>       NM 连接 UUID/名称、ubus 接口名、脚本路径，或 public 模式的 netifd 逻辑接口名
+  --health-host <host>         三层健康探测目标 IP/域名 (默认: 223.5.5.5)
+  --health-port <port>         三层健康探测 TCP 端口 (默认: 80)
+  --health-cmd <cmd>           自定义外部探测命令 (如 curl -s -m 5 ...)
+  --no-health                  禁用三层健康探测
+  -h, --help                   查看帮助信息
+```
+
+---
+
+## 部署说明
+
+### 1. OpenWrt / ImmortalWrt 路由器部署 (原生 netifd 协议插件)
+
+无需任何独立的守护进程脚本，MiniRJ 直接作为标准网络协议插件集成到 OpenWrt 网络体系中：
+
+1. **编译并安装**：在对应 SDK 根目录中执行 `ln -s /绝对路径/minirj/deploy/openwrt/package package/minirj`，保留整个仓库。选择 `CONFIG_PACKAGE_minirj=m` 后运行 `make package/minirj/compile V=s`，安装生成的目标架构包。包会安装 netifd 插件和共享规则文件，但不会自动修改防火墙。
+2. **在 `/etc/config/network` 或 LuCI 网页后台配置**：
+   推荐内外网共用系统 DHCP。若公网租约禁止单播续约，另按[共享策略](deploy/common/README.md)配置一次专用出口。
+   ```uci
+   # 1. 底层认证接口 (负责 802.1X 握手)
+   config interface 'campus_auth'
+       option proto 'minirj'
+       option device 'eth1'
+       option username 'your_username'
+       option password 'your_password'
+       option service_hex 'd0a3cde2'  # 校外，按实际套餐修改
+       option dhcp_target 'wan'      # 认证成功后拉起三层 wan (默认为 wan)
+
+   # 2. 三层 DHCP 接口 (负责向校园网申请 IP)
+   config interface 'wan'
+       option proto 'dhcp'
+       option device 'eth1'
+       option auto '0'               # 关键: 开机不自启，由 minirj Phase 1 成功后通过 ubus 拉起
+   ```
+3. **重启网络即可自动管理**：
+   ```bash
+   service network restart
+   ```
+   netifd 负责启动认证和联动 DHCP。若 `wan` 使用不同设备，在 `campus_auth` 加 `option l3_device 'eth1.100'`，并让 `wan` 的 `device` 和共享策略使用同一三层设备。
+
+**可选：固定公网 VLAN 的独占后端。** 用下面这一个 `wan` 替换上面的 `campus_auth` 和 `wan`，不要同时启用系统 DHCP 或共享规则。
+
+```uci
+config interface 'wan'
+    option proto 'minirj'
+    option device 'eth1.100'
+    option auth_device 'eth1'
+    option dhcp_mode 'public'
+    option username 'your_username'
+    option password 'your_password'
+```
+
+`device` 是 netifd 管理的三层设备（物理口或 VLAN）；`auth_device` 仅指定 802.1X 认证所用的设备，省略时同 `device`。公网模式由同一个 MiniRJ 进程在第一阶段认证成功后请求租约，再经 ubus 将主 IPv4、默认路由和 DNS 交给 netifd，不另起 `proto 'dhcp'` 接口。`dhcp_target` 和 `l3_device` 只用于上述双接口配置，公网模式不配置它们。
+
+### 2. 现代 Linux Server (systemd + NetworkManager) 部署
+
+按 [systemd 部署说明](deploy/systemd/README.md)创建专用用户和仅负责 DHCP 的 NM profile。认证由 MiniRJ 完成；若校园网公网地址禁止单播续约，按[共享策略](deploy/common/README.md)配置同一个三层设备即可，无需切换 DHCP 后端。
+
+### 3. 无 systemd/netifd 的 Linux 环境
+
+先创建并启用三层设备（例如 `eth1.100`），停用该设备上其他 DHCP 客户端。将认证凭据写入权限为 `0600` 的 `/etc/default/minirj` 后，可以直接以 root 前台运行（现有 supervisor 也可用 `CAP_NET_RAW` 和 `CAP_NET_ADMIN` 启动同一进程）：
+
+```bash
+sudo ./shell/minirj --interface eth1 --l3-interface eth1.100 --dhcp-mode public
+```
+
+普通 Linux 公网模式不设置 `--dhcp-target`。MiniRJ 用原生 rtnetlink 配置主 IPv4 和默认路由；租约提供的 DNS 用于认证快照，不覆写系统解析器。无需额外的 DHCP 客户端、hook 或第三方程序。
+
+### 公网租约与换址
+
+仅内置 `public` 后端自行调度 T2 广播，收到 NAK 或租约到期后先撤销旧配置，再重新获取。若服务器下发 option 121，以其中的默认路由为准。系统 DHCP 模式的重绑定时间由 NM 或 udhcpc 决定。
+
+开启探活时，首次探活成功才报告 READY。换址期间保留 EAP 和 Hello，废弃旧探测结果，新路径就绪后立即绑定三层设备和新源 IPv4 发起 TCP 检查。恢复窗口从首次变化起算（44 秒），反复换址不延长；超时退出交给进程管理器恢复。探测在子进程中执行（总时限 8 秒）；`--health-cmd` 自行使用 `MINIRJ_HEALTH_INTERFACE` 和 `MINIRJ_HEALTH_SOURCE` 绑定。仅内网可达时请指定内网可达的探测端口，或关闭探活。
