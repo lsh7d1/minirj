@@ -1,6 +1,10 @@
 #ifndef MINIRJ_TYPES_H
 #define MINIRJ_TYPES_H
 
+#if !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "MiniRJ supports little-endian targets only"
+#endif
+
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
