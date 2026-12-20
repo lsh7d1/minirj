@@ -3,6 +3,7 @@
 [ -x /usr/sbin/minirj ] || exit 0
 
 . /lib/functions.sh
+. /usr/share/minirj/credentials.sh
 . ../netifd-proto.sh
 init_proto "$@"
 
@@ -28,9 +29,9 @@ proto_minirj_setup() {
 	local username password service_name service_hex vlan dhcp_mode dhcp_target auth_device l3_device health_host health_port health_check
 	json_get_vars username password service_name service_hex vlan dhcp_mode dhcp_target auth_device l3_device health_host health_port health_check
 
-	set -- /usr/sbin/minirj -i "${auth_device:-$iface}"
-	[ -n "$username" ] && set -- "$@" -u "$username"
-	[ -n "$password" ] && set -- "$@" -p "$password"
+	case "$config" in ''|*[!a-zA-Z0-9_-]*) return 1;; esac
+	minirj_credentials "/var/run/minirj/netifd-$config.conf" "$username" "$password" || return 1
+	set -- /usr/sbin/minirj -i "${auth_device:-$iface}" -c "/var/run/minirj/netifd-$config.conf"
 	[ -n "$service_name" ] && set -- "$@" --service-name "$service_name"
 	[ -n "$service_hex" ] && set -- "$@" --service-hex "$service_hex"
 	[ -n "$vlan" ] && set -- "$@" --vlan "$vlan"
@@ -82,6 +83,7 @@ proto_minirj_teardown() {
 	fi
 
 	proto_kill_command "$interface"
+	rm -f "/var/run/minirj/netifd-$interface.conf"
 }
 
 add_protocol minirj

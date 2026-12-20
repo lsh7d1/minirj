@@ -1,0 +1,7 @@
+config minirj 'main'
+	option enabled '0'
+	option network 'wan'
+	option dhcp_mode 'ubus'
+	option health_check '1'
+	option health_host '223.5.5.5'
+	option health_port '80'

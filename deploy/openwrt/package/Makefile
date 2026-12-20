@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=minirj
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_SOURCE_PROTO:=none
 PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
@@ -15,7 +15,12 @@ define Package/minirj
   CATEGORY:=Network
   SUBMENU:=Routing and Redirection
   TITLE:=Ruijie 802.1X/EAP client for OpenWrt
-  DEPENDS:=
+  SOURCE:=deploy/openwrt/package
+  DEPENDS:=@!BIG_ENDIAN +netifd +procd +ubus +uci
+endef
+
+define Package/minirj/conffiles
+/etc/config/minirj
 endef
 
 define Package/minirj/description
@@ -44,10 +49,15 @@ endef
 define Package/minirj/install
 	$(INSTALL_DIR) $(1)/usr/sbin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/shell/minirj $(1)/usr/sbin/minirj
+	$(INSTALL_DIR) $(1)/etc/config
+	$(INSTALL_CONF) $(MINIRJ_ROOT)/deploy/openwrt/files/etc/config/minirj $(1)/etc/config/minirj
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) $(MINIRJ_ROOT)/deploy/openwrt/files/etc/init.d/minirj $(1)/etc/init.d/minirj
 
 	$(INSTALL_DIR) $(1)/lib/netifd/proto
 	$(INSTALL_BIN) $(MINIRJ_ROOT)/deploy/openwrt/files/lib/netifd/proto/minirj.sh $(1)/lib/netifd/proto/minirj.sh
 	$(INSTALL_DIR) $(1)/usr/share/minirj
+	$(INSTALL_DATA) $(MINIRJ_ROOT)/deploy/openwrt/files/credentials.sh $(1)/usr/share/minirj/
 	$(INSTALL_DATA) $(MINIRJ_ROOT)/deploy/common/minirj-dhcp.nft $(1)/usr/share/minirj/minirj-dhcp.nft
 endef
 

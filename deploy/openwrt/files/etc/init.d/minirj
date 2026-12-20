@@ -1,0 +1,68 @@
+#!/bin/sh /etc/rc.common
+
+START=95
+STOP=10
+USE_PROCD=1
+
+. /lib/functions/network.sh
+. /usr/share/minirj/credentials.sh
+
+start_service() {
+	local enabled network auth l3 username password mode service_hex vlan health host port
+	config_load minirj || return 1
+	config_get_bool enabled main enabled 0
+	[ "$enabled" = 1 ] || { stop_service; return 0; }
+	config_get network main network wan
+	config_get auth main auth_device
+	config_get l3 main l3_device
+	config_get username main username
+	config_get password main password
+	config_get mode main dhcp_mode ubus
+	config_get service_hex main service_hex
+	config_get vlan main vlan
+	config_get_bool health main health_check 1
+	config_get host main health_host 223.5.5.5
+	config_get port main health_port 80
+
+	case "$network" in ''|*[!a-zA-Z0-9_]*) return 1;; esac
+	case "$mode" in ubus|none) ;; *) return 1;; esac
+	if [ "$mode" = ubus ] && [ "$(uci -q get "network.$network.proto")" != dhcp ]; then
+		logger -t minirj -p err 'Select a network with protocol DHCP for ubus mode'
+		return 1
+	fi
+	if [ -z "$l3" ]; then
+		network_get_device l3 "$network" || network_get_physdev l3 "$network" || l3=$(uci -q get "network.$network.device")
+	fi
+	auth=${auth:-$l3}
+	case "$auth:$l3" in :*|*:|*:*:*|*[!a-zA-Z0-9_.:-]*) logger -t minirj -p err 'Specify valid authentication and IPv4 devices'; return 1;; esac
+	[ "${#auth}" -lt 16 ] && [ "${#l3}" -lt 16 ] || return 1
+	case "$service_hex" in *[!0-9a-fA-F]*) return 1;; esac
+	[ "${#service_hex}" -le 64 ] && [ $(( ${#service_hex} % 2 )) -eq 0 ] || return 1
+	case "$port${vlan}" in *[!0-9]*) return 1;; esac
+	[ "$port" -ge 1 ] && [ "$port" -le 65535 ] && [ "${vlan:-0}" -le 4095 ] || return 1
+	minirj_credentials /var/run/minirj/client.conf "$username" "$password" || return 1
+
+	procd_open_instance main
+	procd_set_param command /usr/sbin/minirj -c /var/run/minirj/client.conf -i "$auth" --l3-interface "$l3" --dhcp-mode "$mode"
+	[ "$mode" = ubus ] && procd_append_param command --dhcp-target "$network"
+	[ -n "$service_hex" ] && procd_append_param command --service-hex "$service_hex"
+	[ -n "$vlan" ] && procd_append_param command --vlan "$vlan"
+	if [ "$health" = 1 ]; then
+		procd_append_param command --health-host "$host" --health-port "$port"
+	else
+		procd_append_param command --no-health
+	fi
+	procd_set_param file /var/run/minirj/client.conf
+	procd_set_param respawn 3600 10 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+stop_service() {
+	rm -f /var/run/minirj/client.conf
+}
+
+service_triggers() {
+	procd_add_reload_trigger minirj network
+}
