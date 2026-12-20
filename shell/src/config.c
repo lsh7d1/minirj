@@ -343,6 +343,7 @@ bool mr_config_parse(MRDaemon *app, int argc, char **argv) {
     app->health_port = 80;
     app->health_interval_ms = 30000;
     app->health_fail_limit = 2;
+    app->health_recovery_ms = 180000;
 
     char config_file[256] = {0};
     bool have_dhcp_mode = false;

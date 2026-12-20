@@ -73,6 +73,7 @@ typedef struct {
     uint16_t       health_port;
     uint32_t       health_interval_ms;
     uint32_t       health_fail_limit;
+    uint32_t       health_recovery_ms;
     char           health_cmd[256];
 
     /* systemd watchdog */
@@ -83,6 +84,7 @@ typedef struct {
     bool           running;
     bool           authenticated;
     uint32_t       health_fail_count;
+    uint64_t       health_recovery_deadline_ms;
     uint64_t       next_health_ms;
     uint64_t       l3_deadline_ms;
     bool           l3_recovering;

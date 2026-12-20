@@ -57,6 +57,7 @@ static void mr_daemon_emit(void *user_ctx, const MRAction *act) {
             app->authenticated = (act->as.state_change.new_state == MR_STATE_ONLINE);
             if (!app->authenticated) {
                 app->health_fail_count = 0;
+                app->health_recovery_deadline_ms = 0;
                 app->health_stale = true;
                 app->l3_deadline_ms = 0;
                 app->l3_recovering = false;
@@ -135,6 +136,9 @@ static int calculate_poll_timeout(const MRDaemon *app, uint64_t now_ms) {
     }
     if (app->health_deadline_ms != 0 && (next_ms == 0 || app->health_deadline_ms < next_ms)) {
         next_ms = app->health_deadline_ms;
+    }
+    if (app->health_recovery_deadline_ms != 0 && (next_ms == 0 || app->health_recovery_deadline_ms < next_ms)) {
+        next_ms = app->health_recovery_deadline_ms;
     }
     if (app->public_dhcp.next_ms != 0 && app->public_dhcp.next_ms < next_ms) {
         next_ms = app->public_dhcp.next_ms;
@@ -360,7 +364,8 @@ int main(int argc, char **argv) {
         }
 
         if (app.running && app.authenticated && app.health_enabled && app.core.snapshot.is_ready &&
-            app.health_pid == 0 && now_ms >= app.next_health_ms) {
+            app.health_pid == 0 && now_ms >= app.next_health_ms &&
+            (!app.health_recovery_deadline_ms || now_ms < app.health_recovery_deadline_ms)) {
             app.next_health_ms = now_ms + app.health_interval_ms;
             app.health_stale = false;
             pid_t probe = mr_health_start(&app);
@@ -372,7 +377,11 @@ int main(int argc, char **argv) {
             }
         }
         if (health_result == 1) {
+            if (app.health_fail_count >= app.health_fail_limit) {
+                printf("[minirj] health ONLINE on %s; EAP session retained\n", app.l3_ifname);
+            }
             app.health_fail_count = 0;
+            app.health_recovery_deadline_ms = 0;
             app.l3_deadline_ms = 0;
             if (!health_ready) {
                 mr_supervise_notify_ready();
@@ -389,13 +398,23 @@ int main(int argc, char **argv) {
                         app.l3_ifname);
             } else {
                 app.health_fail_count++;
-                fprintf(stderr, "[minirj] health check failed (%u/%u)\n",
-                        app.health_fail_count, app.health_fail_limit);
-                if (app.health_fail_count >= app.health_fail_limit) {
-                    fprintf(stderr, "[minirj] health check limit exceeded; exiting for recovery\n");
-                    app.running = false;
+                if (app.health_fail_count == 1) {
+                    app.health_recovery_deadline_ms = now_ms + app.health_recovery_ms;
+                }
+                if (app.health_fail_count == app.health_fail_limit) {
+                    fprintf(stderr, "[minirj] health DEGRADED on %s; retaining EAP session\n", app.l3_ifname);
+                } else if (app.health_fail_count == app.health_recovery_ms / app.health_interval_ms) {
+                    fprintf(stderr, "[minirj] health RECOVERY_PENDING on %s; awaiting final probe\n", app.l3_ifname);
+                    app.next_health_ms = now_ms + 5000;
+                } else {
+                    fprintf(stderr, "[minirj] health check failed on %s (%u consecutive)\n",
+                            app.l3_ifname, app.health_fail_count);
                 }
             }
+        }
+        if (app.health_recovery_deadline_ms != 0 && now_ms >= app.health_recovery_deadline_ms) {
+            fprintf(stderr, "[minirj] health recovery window exceeded; exiting for recovery\n");
+            app.running = false;
         }
         if (app.l3_deadline_ms != 0 && now_ms >= app.l3_deadline_ms) {
             fprintf(stderr, "[minirj] IPv4 recovery timed out on %s; exiting for recovery\n", app.l3_ifname);
