@@ -45,3 +45,25 @@ endif
 
 test-docker:
 	bash deploy/docker/test_in_container.sh
+
+.PHONY: openwrt
+openwrt:
+	@test -n "$(SDK)" && test -f "$(SDK)/include/package.mk" || { echo 'Usage: make openwrt SDK=/path/to/openwrt-sdk' >&2; exit 1; }
+	@set -e; for pkg in minirj luci-app-minirj; do \
+		src="$(CURDIR)/deploy/openwrt/$$pkg"; \
+		[ "$$pkg" != minirj ] || src="$(CURDIR)/deploy/openwrt/package"; \
+		dst="$(SDK)/package/$$pkg"; \
+		[ "$$(readlink -f "$$dst")" = "$$src" ] || ln -sT "$$src" "$$dst"; \
+	done
+	$(MAKE) -C "$(SDK)" defconfig
+	@awk '/^CONFIG_PACKAGE_(luci-app-)?minirj=[my]$$/ { n++ } END { exit n != 2 }' "$(SDK)/.config" || { echo 'Select minirj and luci-app-minirj in a little-endian SDK' >&2; exit 1; }
+	$(MAKE) -C "$(SDK)" package/minirj/clean package/luci-app-minirj/clean
+	$(MAKE) -C "$(SDK)" package/minirj/compile
+	$(MAKE) -C "$(SDK)" package/luci-app-minirj/compile
+	@set -e; arch=$$(awk -F'"' '/^CONFIG_TARGET_ARCH_PACKAGES=/ {print $$2}' "$(SDK)/.config"); \
+		base="$(SDK)/bin/packages/$$arch/base"; out="dist/$$arch"; mkdir -p "$$out"; \
+		if grep -qx 'CONFIG_USE_APK=y' "$(SDK)/.config"; then \
+			cp "$$base"/minirj-[0-9]*.apk "$$base"/luci-app-minirj-[0-9]*.apk "$$out/"; \
+		else \
+			cp "$$base"/minirj_*_"$$arch".ipk "$$base"/luci-app-minirj_*_all.ipk "$$out/"; \
+		fi
