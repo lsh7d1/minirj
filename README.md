@@ -13,7 +13,7 @@
 - **硬件 VLAN 卸载恢复 (`PACKET_AUXDATA`)**：自动适配现代网卡及驱动的硬件 VLAN Offload，自动还原内核剥离的 802.1Q 标签。
 - **零轮询网络感知 (`NETLINK_ROUTE`)**：通过内核 Netlink 异步监听地址与默认路由变动，无需高频 `ioctl` 轮询，毫秒级响应 IP 获取并自动流转至第二阶段绑定认证。
 - **跨平台与多环境兼容**：
-  - **OpenWrt / ImmortalWrt**：通过 `/etc/config/network` 的 `proto 'minirj'` 集成到 netifd；支持内网 DHCP `ubus` 联动及公网租约配置。
+  - **OpenWrt / ImmortalWrt**：支持独立的 procd 服务和 LuCI 控制页，也可选用 netifd 的 `proto 'minirj'`。仅支持小端目标。
   - **现代 Linux (Ubuntu / Debian / Arch / RHEL)**：支持结合 NetworkManager (`--dhcp-mode nm`)，也可使用内置公网 DHCPv4 (`--dhcp-mode public`)；原生支持 `sd_notify` 协议（`READY=1` 与 `WATCHDOG=1` 喂狗，无需 `libsystemd` 链接依赖）。
   - **自定义环境 / 极简嵌入式**：支持通过脚本回调触发 DHCP (`--dhcp-mode script`) 或纯静态 IP。
 - **轻量级探活**：内置非阻塞 TCP SYN 连接探活，剥离重型 TLS/OpenSSL 依赖，同时支持自定义外部探活命令。
@@ -84,6 +84,7 @@ Options:
   --dhcp-target <target>       NM 连接 UUID/名称、ubus 接口名、脚本路径，或 public 模式的 netifd 逻辑接口名
   --health-host <host>         三层健康探测目标 IP/域名 (默认: 223.5.5.5)
   --health-port <port>         三层健康探测 TCP 端口 (默认: 80)
+  --health-mark                仅为内置 IPv4 TCP 探活设置 SO_MARK 0x4d520000
   --health-cmd <cmd>           自定义外部探测命令 (如 curl -s -m 5 ...)
   --no-health                  禁用三层健康探测
   -h, --help                   查看帮助信息
@@ -93,7 +94,36 @@ Options:
 
 ## 部署说明
 
-### 1. OpenWrt / ImmortalWrt 路由器部署 (原生 netifd 协议插件)
+### 1. OpenWrt / ImmortalWrt 路由器部署
+
+#### 推荐：独立服务 + 可选 LuCI
+
+在 Linux 上解压与目标固件匹配的**小端** SDK，安装其构建依赖（包括 `rsync`），在本仓库根目录执行：
+
+```bash
+make openwrt SDK=/absolute/path/to/sdk
+```
+
+使用独立 SDK 工作目录：目标会链接两个包目录、运行 `defconfig`、清理并重建这两个包。已存在的同名目录不会被覆盖。SDK 决定输出 IPK 或 OpenWrt APK；两个包复制到 `dist/<架构>/`。不要跨固件版本混装。若自定义 SDK 未选中它们，在 SDK 的 `make menuconfig` 中将 `minirj`、`luci-app-minirj` 选为模块。
+
+把匹配的一组包复制到路由器的 `/tmp`，按固件选择一种方式安装（仅在该目录没有其他同名版本时使用通配符）：
+
+```sh
+# opkg 固件
+opkg install /tmp/minirj_*.ipk /tmp/luci-app-minirj_*.ipk
+# apk 固件：仅对已自行核验来源及校验值的本地 SDK 产物使用
+apk add --allow-untrusted /tmp/minirj-*.apk /tmp/luci-app-minirj-*.apk
+```
+
+已有 LuCI 的设备重新登录后进入 **服务 → MiniRJ**。无 Web 管理需求时只安装核心包。首次安装默认关闭，不重写 WAN 或防火墙。仅将该页面及 `minirj` UCI 读权限授予可信管理员：密码掩码不阻止有配置读取权限的用户查看明文。
+
+1. 选择已有逻辑网络（默认 `wan`），填写账号、密码和可选套餐，启用后保存并应用。`ubus` 模式要求目标使用系统 DHCP；静态地址或仅认证选 `none`。不要同时在同一链路使用独立服务、旧测试实例和 `proto minirj`。
+2. 默认从网络状态解析三层设备，二层认证默认同三层。启动时设备尚未解析或需要 VLAN 分离时，在高级设置明确指定 `auth_device` 和 `l3_device`。公网单播续租策略按[共享策略](deploy/common/README.md)另行配置，卸载前先移除自行添加的 fw4 引用。
+3. 状态页每 10 秒更新，显示独立实例 PID、所选网络的 IPv4、当前 PID 最近的认证状态变更及最多 40 条日志。日志轮转后可能显示暂无记录，认证事件不等于实时外网探测结果。按钮操作使用已应用的配置。
+
+命令行用户以 root 编辑 `/etc/config/minirj`（保持 0600），设置 `main` 节的 `username`、`password`、`enabled '1'`，然后执行 `/etc/init.d/minirj enable` 和 `/etc/init.d/minirj restart`。账号和密码各限单行 64 字节，启动时生成仅 root 可读的临时凭据，不在程序参数中传递。停止服务使用 `/etc/init.d/minirj stop`，永久停用同时将 `enabled` 设为 `0`。
+
+#### 备选：原生 netifd 协议插件（保持独立服务关闭）
 
 无需任何独立的守护进程脚本，MiniRJ 直接作为标准网络协议插件集成到 OpenWrt 网络体系中：
 
@@ -154,4 +184,16 @@ sudo ./shell/minirj --interface eth1 --l3-interface eth1.100 --dhcp-mode public
 
 仅内置 `public` 后端自行调度 T2 广播，收到 NAK 或租约到期后先撤销旧配置，再重新获取。若服务器下发 option 121，以其中的默认路由为准。系统 DHCP 模式的重绑定时间由 NM 或 udhcpc 决定。
 
-开启探活时，首次探活成功才报告 READY。换址期间保留 EAP 和 Hello，废弃旧探测结果，新路径就绪后立即绑定三层设备和新源 IPv4 发起 TCP 检查。恢复窗口从首次变化起算（44 秒），反复换址不延长；超时退出交给进程管理器恢复。探测在子进程中执行（总时限 8 秒）；`--health-cmd` 自行使用 `MINIRJ_HEALTH_INTERFACE` 和 `MINIRJ_HEALTH_SOURCE` 绑定。仅内网可达时请指定内网可达的探测端口，或关闭探活。
+开启探活时，首次探活成功才报告 READY。换址期间保留 EAP 和 Hello，废弃旧探测结果，新路径就绪后立即绑定三层设备和新源 IPv4 发起 TCP 检查。换址窗口从首次变化起算（44 秒），反复换址不延长。探测在子进程中执行（总时限 8 秒）；`--health-cmd` 自行使用 `MINIRJ_HEALTH_INTERFACE` 和 `MINIRJ_HEALTH_SOURCE` 绑定。
+
+普通探活每 30 秒一次，首次失败开始计时，连续两次失败进入 DEGRADED，六次失败进入 RECOVERY_PENDING，5 秒后提前复查。成功即清零；Hello 发送不重置计时。180 秒内始终没有成功则退出交给进程管理器恢复。换址和探活窗口同时存在时，先到期的生效。认证失败和物理断链仍由原认证流程处理。单个目标持续故障也会触发恢复，请选用校园网稳定可达的数字 IPv4 和端口。
+
+### OpenClash 本机代理（fw4）
+
+OpenWrt 的 procd 和 netifd 入口为内置 TCP 探活启用 `--health-mark`，其他部署默认关闭。请预留 `0x4d520000`，确认本机策略路由没有匹配或改写该标记。标记本身不会阻止 REDIRECT。使用 OpenClash 0.47.156 时，在 `/etc/openclash/custom/openclash_custom_firewall_rules.sh` 的 `exit 0` 之前加入：
+
+```sh
+/etc/init.d/minirj probe_bypass || { logger -t minirj -p err 'OpenClash probe bypass failed'; exit 1; }
+```
+
+OpenClash 已运行时先手动执行一次 `/etc/init.d/minirj probe_bypass`。钩子在现有 `openclash_output` 和 `openclash_mangle_output` 链首插入带 `minirj-probe` 注释的 TCP `return`，重建链后由 OpenClash 重新调用。检查 `nft list chain inet fw4 openclash_output`（TUN 查看 `openclash_mangle_output`）的计数器。规则只认报文标记，不验证进程，其他程序不要复用。外部探活命令和域名解析不打标。卸载前移除钩子并重载 OpenClash。
