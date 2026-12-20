@@ -1,0 +1,19 @@
+{
+	"luci-app-minirj": {
+		"description": "Manage MiniRJ configuration and service",
+		"read": {
+			"uci": ["minirj"],
+			"ubus": { "file": ["exec"] },
+			"file": { "/usr/share/minirj/report": ["exec"] }
+		},
+		"write": {
+			"uci": ["minirj"],
+			"ubus": { "file": ["exec"] },
+			"file": {
+				"/etc/init.d/minirj start": ["exec"],
+				"/etc/init.d/minirj stop": ["exec"],
+				"/etc/init.d/minirj restart": ["exec"]
+			}
+		}
+	}
+}

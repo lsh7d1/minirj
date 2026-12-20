@@ -1,24 +1,20 @@
 [Unit]
-Description=MiniRJ campus authentication
+Description=MiniRJ campus authentication (Native C)
 Wants=NetworkManager.service
-After=NetworkManager.service
+After=NetworkManager.service nftables.service
 StartLimitIntervalSec=0
 
 [Service]
 Type=notify
 User=minirj
 Group=minirj
-EnvironmentFile=/etc/minirj/service.conf
-LoadCredential=username:/etc/minirj/username
-LoadCredential=password:/etc/minirj/password
-ExecStartPre=/usr/bin/python3 -I /opt/minirj/minirj.pyz --down
-ExecStart=/usr/bin/python3 -I -u /opt/minirj/minirj.pyz
-ExecStopPost=/usr/bin/python3 -I /opt/minirj/minirj.pyz --down
+LoadCredential=config:/etc/default/minirj
+ExecStart=/usr/local/bin/minirj --config %d/config
 Restart=always
-RestartSec=30s
-TimeoutStartSec=75s
-TimeoutStopSec=20s
-WatchdogSec=90s
+RestartSec=10s
+TimeoutStartSec=180s
+TimeoutStopSec=15s
+WatchdogSec=60s
 KillMode=control-group
 WorkingDirectory=/
 UMask=0077
@@ -33,8 +29,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 LockPersonality=yes
-RestrictAddressFamilies=AF_PACKET AF_INET AF_INET6 AF_UNIX AF_NETLINK
-UnsetEnvironment=PYTHONPATH PYTHONHOME LD_LIBRARY_PATH LD_PRELOAD
+RestrictAddressFamilies=AF_PACKET AF_INET AF_UNIX AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target

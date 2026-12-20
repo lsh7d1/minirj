@@ -1,0 +1,22 @@
+#!/bin/sh
+
+. /usr/share/libubox/jshn.sh
+service=$(ubus call service list '{"name":"minirj"}') || exit 1
+pid=$(jsonfilter -s "$service" -e '@.minirj.instances.main.pid')
+network=$(uci -q get minirj.main.network)
+case "$network" in ''|*[!a-zA-Z0-9_]*) exit 1;; esac
+wan=$(ubus call "network.interface.$network" status 2>/dev/null)
+json_init
+json_add_string pid "$pid"
+json_add_string network "$network"
+if [ -n "$wan" ]; then
+	json_add_string device "$(jsonfilter -s "$wan" -e '@.l3_device')"
+	json_add_string address "$(jsonfilter -s "$wan" -e '@["ipv4-address"][0].address')"
+fi
+events=$(logread -e minirj | awk '/ minirj(\[[0-9]+\])?: /' | tail -n 40) || exit 1
+if [ -n "$pid" ]; then
+	state=$(printf '%s\n' "$events" | awk -v id="minirj[$pid]:" 'index($0,id) && /state changed: [0-9]+ -> [0-9]+$/ {s=$NF} END {print s}')
+	json_add_string state "$state"
+fi
+json_add_string events "$events"
+json_dump

@@ -1,0 +1,11 @@
+# Include inside an inet table. Define minirj_l3 as the dedicated DHCP device.
+chain minirj_dhcp_request {
+    ip saddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } return
+    # BOOTREQUEST, nonzero ciaddr, DHCP cookie and first option 53 = REQUEST.
+    ip daddr != 255.255.255.255 fib daddr type unicast udp sport 68 @th,64,8 1 @th,160,32 != 0 @th,1952,32 0x63825363 @th,1984,24 0x350103 counter drop
+}
+
+chain minirj_dhcp_out {
+    type filter hook output priority -5; policy accept;
+    oifname $minirj_l3 udp sport 68 udp dport 67 jump minirj_dhcp_request
+}
