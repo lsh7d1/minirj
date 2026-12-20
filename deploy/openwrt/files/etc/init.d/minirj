@@ -7,6 +7,20 @@ USE_PROCD=1
 . /lib/functions/network.sh
 . /usr/share/minirj/credentials.sh
 
+extra_command probe_bypass 'Exclude marked MiniRJ probes from OpenClash (fw4)'
+
+probe_bypass() {
+	local chain rules current
+	rules=$(nft -t list table inet fw4) || return 1
+	for chain in openclash_mangle_output openclash_output; do
+		case "$rules" in *"chain $chain {"*) ;; *) continue;; esac
+		current=$(nft list chain inet fw4 "$chain") || return 1
+		case "$current" in *'comment "minirj-probe"'*) continue;; esac
+		nft "insert rule inet fw4 $chain ip protocol tcp meta mark 0x4d520000 counter return comment \"minirj-probe\"" || return 1
+	done
+	return 0
+}
+
 start_service() {
 	local enabled network auth l3 username password mode service_hex vlan health host port
 	config_load minirj || return 1
@@ -48,7 +62,7 @@ start_service() {
 	[ -n "$service_hex" ] && procd_append_param command --service-hex "$service_hex"
 	[ -n "$vlan" ] && procd_append_param command --vlan "$vlan"
 	if [ "$health" = 1 ]; then
-		procd_append_param command --health-host "$host" --health-port "$port"
+		procd_append_param command --health-mark --health-host "$host" --health-port "$port"
 	else
 		procd_append_param command --no-health
 	fi

@@ -65,6 +65,7 @@ proto_minirj_setup() {
 	if [ "$health_check" = "0" ]; then
 		set -- "$@" --no-health
 	else
+		set -- "$@" --health-mark
 		[ -n "$health_host" ] && set -- "$@" --health-host "$health_host"
 		[ -n "$health_port" ] && set -- "$@" --health-port "$health_port"
 	fi
