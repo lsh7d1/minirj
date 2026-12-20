@@ -27,6 +27,7 @@ static void print_usage(const char *prog) {
            "  --dhcp-target <target>       NM/ubus/script target, or netifd interface in public mode\n"
            "  --health-host <host>         L3 health probe host (default: 223.5.5.5)\n"
            "  --health-port <port>         L3 health probe TCP port (default: 80)\n"
+           "  --health-mark                Mark built-in TCP probes with 0x4d520000\n"
            "  --health-cmd <cmd>           External probe command (e.g. curl)\n"
            "  --no-health                  Disable L3 health check probe\n"
            "  -h, --help                   Display this help message\n",
@@ -364,6 +365,7 @@ bool mr_config_parse(MRDaemon *app, int argc, char **argv) {
         {"health-cmd",    required_argument, 0, 1008},
         {"no-health",     no_argument,       0, 1009},
         {"l3-interface",  required_argument, 0, 1010},
+        {"health-mark",   no_argument,       0, 1011},
         {"help",          no_argument,       0, 'h'},
         {0, 0, 0, 0}
     };
@@ -439,6 +441,9 @@ bool mr_config_parse(MRDaemon *app, int argc, char **argv) {
                 if (!set_l3_interface(app, optarg)) {
                     return false;
                 }
+                break;
+            case 1011:
+                app->health_mark = true;
                 break;
             case 'h':
                 print_usage(argv[0]);

@@ -70,10 +70,12 @@ pid_t mr_health_start(const MRDaemon *app) {
     }
 
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    const uint32_t mark = 0x4d520000;
     if (fd < 0 ||
+        (app->health_mark && setsockopt(fd, SOL_SOCKET, SO_MARK, &mark, sizeof(mark)) < 0) ||
         setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, app->l3_ifname, strlen(app->l3_ifname) + 1) < 0 ||
         bind(fd, (const struct sockaddr *)&source, sizeof(source)) < 0) {
-        perror("open/bind health socket");
+        perror("open/mark/bind health socket");
         _exit(1);
     }
 
@@ -89,14 +91,22 @@ pid_t mr_health_start(const MRDaemon *app) {
         };
         /* 3-second connect timeout */
         int poll_ret = poll(&pfd, 1, 3000);
-        if (poll_ret > 0 && (pfd.revents & POLLOUT)) {
+        if (poll_ret > 0) {
             int sock_err = 0;
             socklen_t len = sizeof(sock_err);
-            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &sock_err, &len) == 0 && sock_err == 0) {
-                success = true;
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &sock_err, &len) == 0) {
+                success = sock_err == 0 && (pfd.revents & POLLOUT);
+                if (!success) {
+                    errno = sock_err ? sock_err : EIO;
+                }
             }
+        } else if (poll_ret == 0) {
+            errno = ETIMEDOUT;
         }
     }
 
+    if (!success) {
+        perror("TCP health probe");
+    }
     _exit(success ? 0 : 1);
 }

@@ -69,6 +69,7 @@ typedef struct {
 
     /* Health check configuration */
     bool           health_enabled;
+    bool           health_mark;
     char           health_host[128];
     uint16_t       health_port;
     uint32_t       health_interval_ms;
