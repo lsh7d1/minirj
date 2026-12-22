@@ -19,7 +19,7 @@ static void print_usage(const char *prog) {
            "  --l3-interface <ifname>      Network interface for IPv4/DHCP (default: 802.1X interface)\n"
            "  -u, --username <user>        GB18030/ASCII username (or env MINIRJ_USERNAME)\n"
            "  -p, --password <pass>        GB18030/ASCII password (or env MINIRJ_PASSWORD)\n"
-           "  -c, --config <file>          Configuration file path (default: /etc/default/minirj)\n"
+           "  -c, --config <file>          Read this file instead of MINIRJ_CONFIG or system defaults\n"
            "  --service-name <name>        Service name in ASCII/GB18030\n"
            "  --service-hex <hex>          Service name in hex-encoded GB18030\n"
            "  --vlan <id>                  VLAN ID (0-4095, default untagged)\n"
@@ -347,6 +347,8 @@ bool mr_config_parse(MRDaemon *app, int argc, char **argv) {
     app->health_recovery_ms = 180000;
 
     char config_file[256] = {0};
+    const char *cli_health_host = NULL;
+    const char *cli_health_port = NULL;
     bool have_dhcp_mode = false;
     bool have_dhcp_target = false;
 
@@ -426,10 +428,10 @@ bool mr_config_parse(MRDaemon *app, int argc, char **argv) {
                 have_dhcp_target = true;
                 break;
             case 1006:
-                strncpy(app->health_host, optarg, sizeof(app->health_host) - 1);
+                cli_health_host = optarg;
                 break;
             case 1007:
-                app->health_port = (uint16_t)strtol(optarg, NULL, 10);
+                cli_health_port = optarg;
                 break;
             case 1008:
                 strncpy(app->health_cmd, optarg, sizeof(app->health_cmd) - 1);
@@ -469,6 +471,12 @@ bool mr_config_parse(MRDaemon *app, int argc, char **argv) {
     }
     if (!parse_config_file(path, app, &have_dhcp_mode, &have_dhcp_target)) {
         return false;
+    }
+    if (cli_health_host) {
+        strncpy(app->health_host, cli_health_host, sizeof(app->health_host) - 1);
+    }
+    if (cli_health_port) {
+        app->health_port = (uint16_t)strtol(cli_health_port, NULL, 10);
     }
 
     /* 2. Check environment variables if not provided via CLI or config file */
