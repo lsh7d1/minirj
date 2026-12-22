@@ -2,7 +2,7 @@ CC ?= gcc
 CLANG_TIDY ?= clang-tidy
 BEAR ?= $(shell command -v bear 2>/dev/null)
 
-.PHONY: all build lib test shell clean lint compdb test-docker
+.PHONY: all build lib test shell clean lint compdb
 
 all:
 ifeq ($(INSIDE_BEAR),)
@@ -42,9 +42,6 @@ ifneq ($(strip $(BEAR)),)
 else
 	@echo "bear not found, skipping compile_commands.json generation"
 endif
-
-test-docker:
-	bash deploy/docker/test_in_container.sh
 
 .PHONY: openwrt
 openwrt:
