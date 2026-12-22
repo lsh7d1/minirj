@@ -1,22 +1,22 @@
 # MiniRJ
 
-原生 C99 实现的超轻量级锐捷 802.1X/EAP 校园网认证客户端。
+MiniRJ 是用 C99 编写的锐捷 802.1X/EAP 校园网认证客户端，适用于 OpenWrt、ImmortalWrt 和普通 Linux 主机。
 
-专为边缘节点（OpenWrt/ImmortalWrt 路由器、树莓派等嵌入式设备）及现代 Linux 服务器打造。零 Python 运行时依赖、零重型三方库依赖，单二进制可执行文件体积仅约 **70KB**。
+客户端以单个可执行文件部署，不需要 Python 运行时。可分别指定二层认证接口和三层 IPv4 接口，使用系统 DHCP 客户端、内置公网 DHCPv4 后端或静态地址。
 
 ---
 
 ## 特性
 
-- **零动态堆内存分配 (Zero-Malloc)**：内核算法与状态机全程基于静态内存与调用栈，无内存碎片隐患，适合低内存 MCU/路由器长效常驻。
-- **内核级 BPF 数据包过滤 (`SO_ATTACH_FILTER`)**：内置微型 BPF 过滤程序，在 Linux 内核层直接拦截非 802.1X 流量（丢弃 ARP、普通 IPv4/IPv6 等），杜绝路由器千兆转发下对用户态 CPU 的无谓唤醒。
-- **硬件 VLAN 卸载恢复 (`PACKET_AUXDATA`)**：自动适配现代网卡及驱动的硬件 VLAN Offload，自动还原内核剥离的 802.1Q 标签。
-- **零轮询网络感知 (`NETLINK_ROUTE`)**：通过内核 Netlink 异步监听地址与默认路由变动，无需高频 `ioctl` 轮询，毫秒级响应 IP 获取并自动流转至第二阶段绑定认证。
-- **跨平台与多环境兼容**：
+- **协议核心**：`core/` 的协议处理和状态机使用调用方提供的缓冲区和栈空间，不直接分配堆内存。Linux 外壳调用的系统库不受此限制。
+- **报文过滤**：通过 `SO_ATTACH_FILTER` 在认证套接字上挂载 classic BPF，仅接收无标签或带单层 802.1Q / 802.1ad 标签的 EAPOL 帧。过滤不影响路由器转发其他流量。
+- **VLAN 卸载**：当网卡剥离 VLAN 标签时，根据 `PACKET_AUXDATA` 提供的元数据还原标签。
+- **网络状态监听**：通过 `NETLINK_ROUTE` 监听链路、IPv4 地址和路由变化，地址就绪后触发第二阶段认证。
+- **部署方式**：
   - **OpenWrt / ImmortalWrt**：支持独立的 procd 服务和 LuCI 控制页，也可选用 netifd 的 `proto 'minirj'`。仅支持小端目标。
   - **现代 Linux (Ubuntu / Debian / Arch / RHEL)**：支持结合 NetworkManager (`--dhcp-mode nm`)，也可使用内置公网 DHCPv4 (`--dhcp-mode public`)；原生支持 `sd_notify` 协议（`READY=1` 与 `WATCHDOG=1` 喂狗，无需 `libsystemd` 链接依赖）。
-  - **自定义环境 / 极简嵌入式**：支持通过脚本回调触发 DHCP (`--dhcp-mode script`) 或纯静态 IP。
-- **轻量级探活**：内置非阻塞 TCP SYN 连接探活，剥离重型 TLS/OpenSSL 依赖，同时支持自定义外部探活命令。
+  - **其他 Linux 环境**：可通过脚本触发 DHCP (`--dhcp-mode script`)，或使用已有静态地址 (`--dhcp-mode none`)。
+- **TCP 连接探活**：子进程执行域名解析并用非阻塞 `connect()` 检查 TCP 连接，认证主循环无需等待。内置检查不进行 TLS 握手，也可指定外部探活命令。
 
 ---
 
@@ -33,9 +33,9 @@
 │   ├── src/                   # AF_PACKET、Netlink、DHCP 分发、systemd 监控
 │   └── tests/                 # 隔离 veth 链路下的内核 BPF 行为测试与 Mock Server
 ├── deploy/                    # 部署与系统配置集成
-│   ├── openwrt/               # OpenWrt package Makefile 与 netifd 协议脚本
-│   ├── systemd/               # systemd unit 与配置文件示例
-│   └── docker/                # 100% 断网隔离的 Docker 自动化全栈验证套件
+│   ├── common/                # 公网 DHCP 单播续租策略与 nftables 规则
+│   ├── openwrt/               # 客户端与 LuCI 包、procd 服务、netifd 插件、凭据和状态脚本
+│   └── systemd/               # systemd unit、Polkit 规则与配置文件示例
 └── Makefile                   # 统一顶级工程构建入口
 ```
 
@@ -53,17 +53,21 @@
 make
 ```
 
+安装 Bear 后，`make` 会记录本次编译命令。需要完整的 `compile_commands.json` 时，运行 `make compdb` 清理并重新构建。
+
 ### 运行测试
 ```bash
-# 运行本地核心单元测试与基于 veth 隔离的 BPF 过滤测试
+# 只运行核心单元测试，不需要网络权限
+make -C core test
+
+# 运行核心单元测试、veth 上的 BPF 过滤测试和模拟认证测试
 make test
 
 # 运行代码规范与静态分析检查 (clang-tidy)
 make lint
-
-# 运行 100% 断网隔离的 Docker 全栈端到端测试 (需要 docker)
-make test-docker
 ```
+
+网络测试需要 `unshare`（util-linux）、`ip`（iproute2）、Bash、`timeout` 和内核 veth 支持。BPF 和模拟认证测试各自在独立的网络命名空间中运行，普通用户还需系统允许创建用户命名空间。无法创建命名空间时，测试会失败，不会在宿主网络中继续运行。
 
 ---
 
@@ -77,6 +81,7 @@ Options:
   --l3-interface <ifname>      IPv4/DHCP 设备名 (MINIRJ_L3_INTERFACE，默认同认证网卡)
   -u, --username <user>        账号 (GB18030/ASCII，或环境变量 MINIRJ_USERNAME)
   -p, --password <pass>        密码 (GB18030/ASCII，或环境变量 MINIRJ_PASSWORD)
+  -c, --config <file>          指定配置文件，替代自动选择的路径
   --service-name <name>        服务套餐名 (ASCII/GB18030，如 "校外")
   --service-hex <hex>          十六进制编码的服务套餐名 (GB18030)
   --vlan <id>                  VLAN ID (0-4095，默认 -1 不打标)
@@ -89,6 +94,23 @@ Options:
   --no-health                  禁用三层健康探测
   -h, --help                   查看帮助信息
 ```
+
+### 配置文件与优先级
+
+每次只读取一个配置文件。优先使用 `-c` 指定的路径，其次是环境变量 `MINIRJ_CONFIG`。两者都未指定时，若 `/etc/default/minirj` 可读则使用它，否则尝试 `/etc/minirj.conf`。建议将含凭据的文件权限设为 `0600`，避免通过命令行传递密码。
+
+配置文件每行一个 `KEY=value`，以下键也接受 `MINIRJ_` 前缀：
+
+| 用途 | 配置键 |
+| --- | --- |
+| 接口 | `INTERFACE`、`L3_INTERFACE`、`VLAN` |
+| 认证 | `USERNAME`、`PASSWORD`、`SERVICE_NAME` 或 `SERVICE_HEX` |
+| DHCP | `DHCP_MODE`、`DHCP_TARGET`（别名 `MINIRJ_NM_UUID`） |
+| 探活 | `HEALTH_HOST`、`HEALTH_PORT`、`HEALTH_CHECK`（`0`、`no` 或 `false` 关闭） |
+
+命令行优先于配置文件。未设置的接口、凭据和 DHCP 参数可从环境变量 `MINIRJ_INTERFACE`、`MINIRJ_L3_INTERFACE`、`MINIRJ_USERNAME`、`MINIRJ_PASSWORD`、`MINIRJ_DHCP_MODE`、`MINIRJ_DHCP_TARGET` 补齐。`nm` 模式还会尝试 `MINIRJ_NM_UUID`。显式传入 `--dhcp-mode public` 时，只接受命令行指定的 `--dhcp-target`，避免沿用其他后端的目标。
+
+如果仍缺少账号或密码，`nm` 模式会先通过 `nmcli` 从指定连接的 802.1X 配置读取缺项。之后，所有模式都可从 systemd `LoadCredential=` 提供的 `CREDENTIALS_DIRECTORY` 目录读取缺少的 `username` 或 `password`。
 
 ---
 
@@ -151,6 +173,8 @@ apk add --allow-untrusted /tmp/minirj-*.apk /tmp/luci-app-minirj-*.apk
    service network restart
    ```
    netifd 负责启动认证和联动 DHCP。若 `wan` 使用不同设备，在 `campus_auth` 加 `option l3_device 'eth1.100'`，并让 `wan` 的 `device` 和共享策略使用同一三层设备。
+
+默认 `ubus` 模式下，`dhcp_target` 不能指向认证接口本身；设为 `none` 或 `0` 可禁用 DHCP 联动。套餐可用 `service_name` 或 `service_hex` 指定，`vlan` 指定认证帧的 VLAN ID。用 `health_host` 和 `health_port` 调整探活目标，或用 `option health_check '0'` 关闭探活。
 
 **可选：固定公网 VLAN 的独占后端。** 用下面这一个 `wan` 替换上面的 `campus_auth` 和 `wan`，不要同时启用系统 DHCP 或共享规则。
 
