@@ -39,13 +39,10 @@ $(TEST_MOCK_SERVER_BIN): tests/mock_server.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -o $@ $< $(CORE_LIB)
 
 test: $(BIN) $(TEST_BPF_BIN) $(TEST_MOCK_SERVER_BIN)
-	@if [ "$$(id -u)" = "0" ]; then \
-		./$(TEST_BPF_BIN) && \
-		bash tests/run_e2e_test.sh; \
-	else \
-		unshare -r -n sh -c "./$(TEST_BPF_BIN)" && \
-		unshare -r -n bash tests/run_e2e_test.sh; \
-	fi
+	@userns=; \
+	if [ "$$(id -u)" != "0" ]; then userns=-r; fi; \
+	unshare $$userns -n ./$(TEST_BPF_BIN) && \
+	unshare $$userns -n bash tests/run_e2e_test.sh
 
 clean:
 	rm -f $(OBJS) $(BIN) $(TEST_BPF_BIN) $(TEST_MOCK_SERVER_BIN)

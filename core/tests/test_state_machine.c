@@ -190,7 +190,7 @@ void test_state_machine_all(void) {
     p2_success[19] = 4; /* id 4 */
     p2_success[20] = 0; p2_success[21] = 4;
 
-    /* Build trailer starting at offset 22 */
+    /* Private properties follow the four-byte EAP-Success inside EAPOL. */
     size_t toff = 22;
     memcpy(&p2_success[toff], "\x00\x00\x13\x11", 4); toff += 4;
     p2_success[toff++] = 0; p2_success[toff++] = 0; /* msg_len = 0 */
@@ -215,8 +215,9 @@ void test_state_machine_all(void) {
     memcpy(&p2_success[toff], enc_hello, 15);
     toff += 15;
 
-    size_t eapol_body_len = 4; /* just EAP-Success without trailer */
-    p2_success[16] = 0; p2_success[17] = (uint8_t)eapol_body_len;
+    size_t eapol_body_len = toff - 18;
+    p2_success[16] = (uint8_t)(eapol_body_len >> 8);
+    p2_success[17] = (uint8_t)eapol_body_len;
 
     ev.as.rx_frame.data = p2_success;
     ev.as.rx_frame.len = toff;

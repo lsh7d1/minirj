@@ -1,6 +1,7 @@
 #ifndef VETH_HELPER_H
 #define VETH_HELPER_H
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -87,17 +88,28 @@ static inline int veth_create_pair(const char *name1, const char *name2) {
     }
 
     /* Read ACK */
-    char ack_buf[512];
-    ssize_t ack_len = recv(fd, ack_buf, sizeof(ack_buf), 0);
+    struct {
+        struct nlmsghdr n;
+        struct nlmsgerr err;
+        char payload[512];
+    } ack;
+    ssize_t ack_len = recv(fd, &ack, sizeof(ack), MSG_TRUNC);
+    if (ack_len < 0) {
+        perror("recv(RTM_NEWLINK ACK)");
+        close(fd);
+        return -1;
+    }
     close(fd);
-    if (ack_len >= (ssize_t)sizeof(struct nlmsghdr)) {
-        struct nlmsghdr *nlh = (struct nlmsghdr *)ack_buf;
-        if (nlh->nlmsg_type == NLMSG_ERROR) {
-            struct nlmsgerr *err = (struct nlmsgerr *)NLMSG_DATA(nlh);
-            if (err->error != 0) {
-                return -1;
-            }
-        }
+    if ((size_t)ack_len < NLMSG_LENGTH(sizeof(ack.err)) || (size_t)ack_len > sizeof(ack) ||
+        ack.n.nlmsg_len != (size_t)ack_len || ack.n.nlmsg_type != NLMSG_ERROR ||
+        ack.n.nlmsg_seq != req.n.nlmsg_seq || ack.err.msg.nlmsg_type != RTM_NEWLINK ||
+        ack.err.error > 0 || ack.err.error == INT_MIN) {
+        fprintf(stderr, "Invalid RTM_NEWLINK ACK (%zd bytes)\n", ack_len);
+        return -1;
+    }
+    if (ack.err.error != 0) {
+        fprintf(stderr, "RTM_NEWLINK %s <-> %s: %s\n", name1, name2, strerror(-ack.err.error));
+        return -1;
     }
 
     return 0;
